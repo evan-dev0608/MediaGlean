@@ -11,6 +11,10 @@ on:
         description: Greater than every previously published stable catalog sequence
         type: number
         required: true
+      runtime_build_run:
+        description: Successful signed component run to publish to an existing Python runtime draft
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -22,6 +26,9 @@ jobs:
     runs-on: windows-latest
     environment: engine-release
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -29,6 +36,47 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install uv==0.10.7
       - run: uv sync --locked
+      - name: Publish a reviewed runtime draft from signed build artifacts
+        if: inputs.runtime_build_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.runtime_build_run }}
+          RELEASE_TAGS: ${{ inputs.release_tags }}
+          CATALOG_SEQUENCE: ${{ inputs.sequence }}
+        run: |
+          if ($env:BUILD_RUN -notmatch '^\d+$') { throw 'Invalid build run ID' }
+          $tags = @($env:RELEASE_TAGS.Split(' ') | Where-Object { $_ -match '^python-runtime-\d+(\.\d+)+$' })
+          if ($tags.Count -ne 1) { throw 'Expected one Python runtime version' }
+          $tag = $tags[0]
+          $run = gh run view $env:BUILD_RUN --json conclusion,headBranch,workflowName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.headBranch -ne $env:GITHUB_REF_NAME -or $run.workflowName -ne 'Build and sign independent execution components') { throw 'Expected a successful signed build on the default branch' }
+          $draft = gh release view $tag --json isDraft | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$draft.isDraft) { throw 'Expected an existing release draft' }
+          gh run download $env:BUILD_RUN --name signed-execution-components --dir build/promotion
+          if ($LASTEXITCODE -ne 0) { throw 'Signed artifact download failed' }
+          $env:RUNTIME_TAG = $tag
+          @'
+          import hashlib
+          import os
+          from pathlib import Path
+          from media_downloader.update_contracts import load_trust, verify_manifest
+
+          root = Path('build/promotion/python-runtime')
+          trust = load_trust(Path('packaging/update-trust.json'))
+          release = verify_manifest((root/'release.json').read_bytes(), (root/'release.sig').read_bytes(), trust)
+          url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['RUNTIME_TAG']}/engine.zip"
+          if release['component'] != 'python-runtime' or release['artifact_url'] != url or release['sequence'] != int(os.environ['CATALOG_SEQUENCE']):
+              raise ValueError('Signed manifest does not match this promotion')
+          archive = root/'engine.zip'
+          with archive.open('rb') as stream:
+              if archive.stat().st_size != release['size_bytes'] or hashlib.file_digest(stream, 'sha256').hexdigest() != release['sha256']:
+                  raise ValueError('Archive does not match the signed manifest')
+          '@ | uv run --no-sync python -
+          if ($LASTEXITCODE -ne 0) { throw 'Signed artifact verification failed' }
+          gh release upload $tag build/promotion/python-runtime/engine.zip build/promotion/python-runtime/release.json build/promotion/python-runtime/release.sig --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Draft upload failed' }
+          gh release edit $tag --draft=false --latest=false
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime publication failed' }
       - name: Fetch signed metadata from immutable component releases
         env:
           GH_TOKEN: ${{ github.token }}
