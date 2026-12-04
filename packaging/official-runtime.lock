@@ -1428,9 +1428,9 @@ xhshow==0.2.0 \
     --hash=sha256:1ae45ce889d0041d57b6eff5dbcbcc31a06f3df351c80b4a50bac983a0e1fe44 \
     --hash=sha256:4de6f632ff911621b55335f7772187dcd4eed414142057120a37bfd46ca6d4bb
     # via parsehub
-yt-dlp==2026.11.4.232659.dev0 \
-    --hash=sha256:8623aa358f20d513dc5ae4bcf2cbeea229a7b84b59c9f4e0d10f8fb1a6feba61 \
-    --hash=sha256:b3185c6c5343a072fb181ebe127459f4bef18c7865e543aeb8ff4bd245e9581b
+yt-dlp==2026.12.3.232933.dev0 \
+    --hash=sha256:5adca6fabec004fefa0dc4c47919414c9a46bdd325f03362856645e7e8340fcd \
+    --hash=sha256:88172af7ec082f53c563b5fa2631350e61a4e7446d89e9c37f54d6c07d0af5da
     # via
     #   -r packaging/official-runtime.in
     #   parsehub
